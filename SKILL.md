@@ -1,6 +1,6 @@
 ---
 name: cloudflare-edge-fullstack-manager
-version: 3.5.0
+version: 3.6.0
 description: >-
   Scaffolds a new monorepo OR rewrites/modernizes existing projects into a clean,
   maintainable Cloudflare stack (React on Pages, Express on Workers via cloudflare:node,
@@ -13,9 +13,9 @@ tags: [cloudflare, react, vite, express, workers, pages, hyperdrive, neon, drizz
 
 ## Target Architecture
 - **Frontend (`frontend/` or `client/` / `web/`)**: React + Vite + TypeScript (Cloudflare Pages)
-- **Backend (`backend/` or `server/` / `api/`)**: Express.js on Cloudflare Workers via native `httpServerHandler` (`cloudflare:node`) + Drizzle ORM + `postgres.js`
-- **Database**: Neon PostgreSQL via Cloudflare Hyperdrive (with local `.dev.vars` fallback)
-- **Configuration**: `backend/wrangler.jsonc` with `"compatibility_date": "2026-08-04"`, `"workers_dev": true`, and `HYPERDRIVE` binding
+- **Backend (`backend/` or `server/` / `api/`)**: Express.js (v5) on Cloudflare Workers via native `httpServerHandler` (`cloudflare:node`) + Drizzle ORM + `postgres.js`
+- **Database**: Neon PostgreSQL via Cloudflare Hyperdrive (with local `.dev.vars` / `localConnectionString` fallback)
+- **Configuration**: `backend/wrangler.jsonc` with `"compatibility_date": "2026-06-30"`, `"compatibility_flags": ["nodejs_compat"]`, `"workers_dev": true`, and `hyperdrive` bindings in all environments
 
 ---
 
@@ -34,6 +34,41 @@ tags: [cloudflare, react, vite, express, workers, pages, hyperdrive, neon, drizz
    - Frontend API client must reference `import.meta.env.VITE_API_URL || "http://localhost:8080"`.
 4. **Directory Flexibility**:
    - In Workflow B, respect and maintain existing folder conventions (`client/server`, `web/api`) without forcing renames.
+
+---
+
+## Cloudflare Edge Runtime Rules (Critical)
+
+1. **Database Client Lifecycle (I/O Isolation)**:
+   - In Cloudflare Workers, network sockets cannot cross request boundaries (`Cannot perform I/O on behalf of a different request`).
+   - **Do NOT** store database clients in a persistent global variable across requests.
+   - Always instantiate the client per request in `getDb()`:
+     ```typescript
+     export function getDb(): DbClient {
+       const env = process.env as unknown as WorkerProcessEnv;
+       const client = postgres(env.HYPERDRIVE?.connectionString || env.DATABASE_URL || '', {
+         max: 1,
+         idle_timeout: 0,
+         connect_timeout: 10,
+       });
+       return drizzle(client, { schema });
+     }
+     ```
+   - Hyperdrive handles the true connection pooling on Cloudflare's edge.
+
+2. **Express 5 / Body Parser Bundling**:
+   - Use `express@^5.0.0` or a native stream JSON parser.
+   - Avoid Express 4 `body-parser` legacy versions that load `iconv-lite`, which causes runtime esbuild crashes (`require_streams is not a function`).
+
+3. **Hyperdrive Configuration in `wrangler.jsonc`**:
+   - Always define `localConnectionString` in the `hyperdrive` config so `wrangler dev` can emulate Hyperdrive locally without failing.
+   - Explicitly define the `hyperdrive` array in each `env.<name>` block (`dev`, `production`) because Wrangler does not inherit top-level bindings into environment blocks.
+
+4. **Web Crypto PBKDF2 Limits**:
+   - Cloudflare Workers Web Crypto API limits PBKDF2 iterations to a maximum of **100,000**. Exceeding this limit causes runtime `NotSupportedError`.
+
+5. **Request Path Safety**:
+   - When Express routes or middleware evaluate paths under `httpServerHandler`, always use safe fallbacks: `req.originalUrl || req.url || '/'`.
 
 ---
 
@@ -66,12 +101,12 @@ tags: [cloudflare, react, vite, express, workers, pages, hyperdrive, neon, drizz
    - Initialize `.gitignore` covering `.dev.vars`, `.env`, and `dist/`.
    - Create `frontend/` using Vite React-TS template (`npm create vite@latest frontend -- --template react-ts`).
    - Create `frontend/public/_redirects` for proxying `/api/*` and handling SPA fallback.
-   - Create `backend/` with dependencies: `express`, `cors`, `drizzle-orm`, `postgres`, `wrangler`, `drizzle-kit`, `typescript`, `@types/express`, `@types/cors`.
+   - Create `backend/` with dependencies: `express@^5.0.0`, `cors`, `drizzle-orm`, `postgres`, `wrangler`, `drizzle-kit`, `typescript`, `@types/express@^5.0.0`, `@types/cors`.
 
 2. **Configure Backend**:
-   - Create `backend/wrangler.jsonc` setting `"compatibility_date": "2026-08-04"`, `"workers_dev": true`, and the `HYPERDRIVE` binding.
-   - Setup `backend/src/db/index.ts` connecting via `postgres(env.HYPERDRIVE?.connectionString || env.DATABASE_URL, { max: 1 })`.
-   - Setup Express in `backend/src/index.ts`, bind routes with `cors()`, call `app.listen(8080)`, and export `httpServerHandler({ port: 8080 })` from `cloudflare:node`.
+   - Create `backend/wrangler.jsonc` setting `"compatibility_date": "2026-06-30"`, `"compatibility_flags": ["nodejs_compat"]`, `"workers_dev": true`, and the `hyperdrive` binding with `localConnectionString`.
+   - Setup `backend/src/db/index.ts` connecting via per-request `postgres(env.HYPERDRIVE?.connectionString || env.DATABASE_URL, { max: 1 })`.
+   - Setup Express in `backend/src/index.ts`, bind routes with `cors()`, call `const server = app.listen(8080)`, and export `httpServerHandler(server)`.
 
 3. **Database Setup & Push**:
    - If `database_url` is provided:
@@ -100,9 +135,9 @@ Before writing code, list all orphaned items and ask the developer for confirmat
 *Prompt the developer: "The following routes and tables have no frontend consumers. Should these be deleted or preserved?"*
 
 ### Step 3: Preserve Confirmed Schemas & Invariants
-- Migrate only confirmed active database tables into `backend/src/db/schema.ts`.
+- Migrate only confirmed active database tables into `backend/src/db/schema.ts` (PostgreSQL `pgTable`).
 - **Rule**: Keep table names, column names, constraints, and data types identical to protect existing database data.
-- Setup the Drizzle client in `backend/src/db/index.ts` using `postgres.js` configured with the Hyperdrive connection string (`{ max: 1 }`).
+- Setup the Drizzle client in `backend/src/db/index.ts` using per-request `postgres.js` configured with the Hyperdrive connection string (`{ max: 1 }`).
 - Sync schema definitions if modified: `cd backend && npx drizzle-kit push`.
 
 ### Step 4: Rewrite Active Logic with Clean, Direct Code
@@ -125,4 +160,6 @@ The agent must execute these checks before declaring completion:
 1. **Backend TypeScript Check**: `cd backend && npx tsc --noEmit` (Exit code 0, no `any` hacks).
 2. **Cloudflare Worker Types**: `cd backend && npx wrangler types` (Runs cleanly).
 3. **Frontend Production Build**: `cd frontend && npm run build` (Exit code 0, creates `dist/`).
-4. **Security & Route Verification**: Confirm `.dev.vars` is ignored in Git, `frontend/public/_redirects` exists, and zero orphaned routes remain in the codebase.
+4. **Database Push Check**: `cd backend && npx drizzle-kit push` (Applies without errors).
+5. **Security & Route Verification**: Confirm `.dev.vars` is ignored in Git, `frontend/public/_redirects` exists, and zero orphaned routes remain in the codebase.
+
