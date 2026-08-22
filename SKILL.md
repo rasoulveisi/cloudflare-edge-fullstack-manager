@@ -1,6 +1,6 @@
 ---
 name: cloudflare-edge-fullstack-manager
-version: 3.6.0
+version: 3.7.0
 description: >-
   Scaffolds a new monorepo OR rewrites/modernizes existing projects into a clean,
   maintainable Cloudflare stack (React on Pages, Express on Workers via cloudflare:node,
@@ -140,16 +140,23 @@ Before writing code, list all orphaned items and ask the developer for confirmat
 - Setup the Drizzle client in `backend/src/db/index.ts` using per-request `postgres.js` configured with the Hyperdrive connection string (`{ max: 1 }`).
 - Sync schema definitions if modified: `cd backend && npx drizzle-kit push`.
 
-### Step 4: Rewrite Active Logic with Clean, Direct Code
+### Step 4: Rewrite Active Backend Logic with Clean, Direct Code
 - Organize backend into a clean, modular structure: `db/` (active schema and client), `routes/` (modular Express handlers for active endpoints), `middleware/` (auth and centralized error handling), and `index.ts` (Express setup with `httpServerHandler`).
 - **Rewrite Business Logic**:
   - Re-implement active flows using short, flat, readable functions.
   - Simplify complicated database query chains into direct Drizzle ORM operations.
   - Standardize error handling using Express centralized error middleware.
 
-### Step 5: Purge Dead Code & Legacy Dependencies
-- Delete all unconfirmed/dead routes, unused schemas, legacy framework adapters, and deprecated files.
-- Uninstall unused packages (e.g., `hono`, `fastify`, obsolete DB libraries).
+### Step 5: Modernize Frontend (React + Vite + TypeScript)
+- If the existing frontend is not React + Vite (e.g., Angular, Vue, legacy templates, PHP):
+  - Replace frontend with React 19 + Vite + TypeScript + Tailwind CSS.
+  - Re-implement all active pages, routes, auth flows (Login, Register, OAuthCallback), and state stores using React components, Context, and React Router.
+  - Configure `vite.config.ts` with local proxying to backend (`http://localhost:8080`) and ensure build outputs cleanly to `dist/`.
+  - Maintain `public/_redirects` for same-origin proxying and SPA fallback.
+
+### Step 6: Purge Dead Code & Legacy Dependencies
+- Delete all unconfirmed/dead routes, unused schemas, legacy framework adapters, and deprecated files (including old framework artifacts like `angular.json`, `.angular/`, etc.).
+- Uninstall unused packages (e.g., `hono`, `fastify`, obsolete DB libraries, previous frontend frameworks).
 - Ensure only necessary dependencies remain in `package.json`.
 
 ---
@@ -159,7 +166,7 @@ Before writing code, list all orphaned items and ask the developer for confirmat
 The agent must execute these checks before declaring completion:
 1. **Backend TypeScript Check**: `cd backend && npx tsc --noEmit` (Exit code 0, no `any` hacks).
 2. **Cloudflare Worker Types**: `cd backend && npx wrangler types` (Runs cleanly).
-3. **Frontend Production Build**: `cd frontend && npm run build` (Exit code 0, creates `dist/`).
+3. **Frontend Production Build**: `cd frontend && npm run build` (Exit code 0, creates `dist/` with React SPA).
 4. **Database Push Check**: `cd backend && npx drizzle-kit push` (Applies without errors).
 5. **Security & Route Verification**: Confirm `.dev.vars` is ignored in Git, `frontend/public/_redirects` exists, and zero orphaned routes remain in the codebase.
 
