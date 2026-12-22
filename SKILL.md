@@ -1,6 +1,6 @@
 ---
 name: cloudflare-edge-fullstack-manager
-version: 3.7.0
+version: 3.8.0
 description: >-
   Scaffolds a new monorepo OR rewrites/modernizes existing projects into a clean,
   maintainable Cloudflare stack (React on Pages, Express on Workers via cloudflare:node,
@@ -14,7 +14,7 @@ tags: [cloudflare, react, vite, express, workers, pages, hyperdrive, neon, drizz
 ## Target Architecture
 - **Frontend (`frontend/` or `client/` / `web/`)**: React + Vite + TypeScript (Cloudflare Pages)
 - **Backend (`backend/` or `server/` / `api/`)**: Express.js (v5) on Cloudflare Workers via native `httpServerHandler` (`cloudflare:node`) + Drizzle ORM + `postgres.js`
-- **Database**: Neon PostgreSQL via Cloudflare Hyperdrive (with local `.dev.vars` / `localConnectionString` fallback)
+- **Database**: Neon PostgreSQL via Cloudflare Hyperdrive (local connection string in the ignored `backend/.env`)
 - **Configuration**: `backend/wrangler.jsonc` with `"compatibility_date": "2026-06-30"`, `"compatibility_flags": ["nodejs_compat"]`, `"workers_dev": true`, and `hyperdrive` bindings in all environments
 
 ---
@@ -24,6 +24,9 @@ tags: [cloudflare, react, vite, express, workers, pages, hyperdrive, neon, drizz
 1. **Secret Safety**:
    - Add `.dev.vars`, `.env`, `.env.*`, and `dist/` to `.gitignore` before writing any database credentials.
    - For local development, store secrets in `backend/.dev.vars` (`DATABASE_URL=...`).
+   - `wrangler.jsonc` is tracked by Git, so it holds no passwords, tokens or connection strings, in `vars` or anywhere else. Set production secrets with `wrangler secret put`.
+   - Code that needs a missing secret fails with a clear error instead of using a default value.
+   - A secret that reached a commit is leaked even after its removal: ask the owner to rotate it.
 2. **Same-Origin Proxy & SPA Routing (`frontend/public/_redirects`)**:
    - Create `frontend/public/_redirects` to eliminate CORS and support client-side routing:
      ```text
@@ -61,7 +64,7 @@ tags: [cloudflare, react, vite, express, workers, pages, hyperdrive, neon, drizz
    - Avoid Express 4 `body-parser` legacy versions that load `iconv-lite`, which causes runtime esbuild crashes (`require_streams is not a function`).
 
 3. **Hyperdrive Configuration in `wrangler.jsonc`**:
-   - Always define `localConnectionString` in the `hyperdrive` config so `wrangler dev` can emulate Hyperdrive locally without failing.
+   - `wrangler dev` needs a local connection string to emulate Hyperdrive. Set `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE` in the ignored `backend/.env` (the suffix is the binding name). Leave `localConnectionString` out of `wrangler.jsonc`, because it would commit the database password.
    - Explicitly define the `hyperdrive` array in each `env.<name>` block (`dev`, `production`) because Wrangler does not inherit top-level bindings into environment blocks.
 
 4. **Web Crypto PBKDF2 Limits**:
@@ -104,7 +107,7 @@ tags: [cloudflare, react, vite, express, workers, pages, hyperdrive, neon, drizz
    - Create `backend/` with dependencies: `express@^5.0.0`, `cors`, `drizzle-orm`, `postgres`, `wrangler`, `drizzle-kit`, `typescript`, `@types/express@^5.0.0`, `@types/cors`.
 
 2. **Configure Backend**:
-   - Create `backend/wrangler.jsonc` setting `"compatibility_date": "2026-06-30"`, `"compatibility_flags": ["nodejs_compat"]`, `"workers_dev": true`, and the `hyperdrive` binding with `localConnectionString`.
+   - Create `backend/wrangler.jsonc` setting `"compatibility_date": "2026-06-30"`, `"compatibility_flags": ["nodejs_compat"]`, `"workers_dev": true`, and the `hyperdrive` binding (local connection string in `backend/.env`, see Hyperdrive Configuration).
    - Setup `backend/src/db/index.ts` connecting via per-request `postgres(env.HYPERDRIVE?.connectionString || env.DATABASE_URL, { max: 1 })`.
    - Setup Express in `backend/src/index.ts`, bind routes with `cors()`, call `const server = app.listen(8080)`, and export `httpServerHandler(server)`.
 
@@ -168,5 +171,5 @@ The agent must execute these checks before declaring completion:
 2. **Cloudflare Worker Types**: `cd backend && npx wrangler types` (Runs cleanly).
 3. **Frontend Production Build**: `cd frontend && npm run build` (Exit code 0, creates `dist/` with React SPA).
 4. **Database Push Check**: `cd backend && npx drizzle-kit push` (Applies without errors).
-5. **Security & Route Verification**: Confirm `.dev.vars` is ignored in Git, `frontend/public/_redirects` exists, and zero orphaned routes remain in the codebase.
+5. **Security & Route Verification**: Confirm `.env` and `.dev.vars` are ignored in Git, no tracked file contains a password, key or connection string, `frontend/public/_redirects` exists, and zero orphaned routes remain in the codebase.
 
